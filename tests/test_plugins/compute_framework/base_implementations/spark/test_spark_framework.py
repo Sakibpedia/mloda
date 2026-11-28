@@ -827,6 +827,9 @@ def test_column_field_types_jvm_free(values: list[Any], type_name: str, zone: st
             [datetime(2023, 3, 12, 6, 30), _NY_START.astimezone(_NY)], ["naive", "aware"], id="naive_and_aware"
         ),
         pytest.param([_NY_START.astimezone(_NY), _NY_START.astimezone(_PLUS_0530)], [], id="mixed_zones"),
+        pytest.param([[_NY_START.astimezone(_NY)]], ["nested"], id="aware_in_list"),
+        pytest.param([None, (_NY_START.astimezone(_NY),)], ["nested"], id="aware_in_tuple_leading_none"),
+        pytest.param([pd.NaT, [[_NY_START.astimezone(_NY)]]], ["nested"], id="aware_in_list_of_lists_leading_nat"),
     ],
 )
 def test_column_field_rejects_mixed_columns_naming_column_jvm_free(values: list[Any], words: list[str]) -> None:
@@ -837,3 +840,30 @@ def test_column_field_rejects_mixed_columns_naming_column_jvm_free(values: list[
         _column_field("n", values, framework._infer_spark_type)
     for text in ["n", *words]:
         assert text in str(error.value)
+
+
+@pytest.mark.parametrize("kind", ["list", "large_list", "fixed_size_list", "list_of_list"])
+def test_reject_nested_zones_names_column_jvm_free(kind: str) -> None:
+    import pyarrow as pa
+    from mloda_plugins.compute_framework.base_implementations.spark.spark_pyarrow_transformer import (
+        reject_nested_zones,
+    )
+
+    ts = pa.timestamp("us", tz="UTC")
+    types: dict[str, pa.DataType] = {
+        "list": pa.list_(ts),
+        "large_list": pa.large_list(ts),
+        "fixed_size_list": pa.list_(ts, 2),
+        "list_of_list": pa.list_(pa.list_(ts)),
+    }
+    with pytest.raises(ValueError, match="'n'"):
+        reject_nested_zones(pa.schema([("ok", pa.int64()), ("n", types[kind])]))
+
+
+def test_reject_nested_zones_passes_naive_lists_and_flat_zones_jvm_free() -> None:
+    import pyarrow as pa
+    from mloda_plugins.compute_framework.base_implementations.spark.spark_pyarrow_transformer import (
+        reject_nested_zones,
+    )
+
+    reject_nested_zones(pa.schema([("naive", pa.list_(pa.timestamp("us"))), ("flat", pa.timestamp("us", tz="UTC"))]))
